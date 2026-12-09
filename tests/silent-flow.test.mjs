@@ -38,9 +38,19 @@ test("Helium executa a fila silenciosa em mundos MAIN e ISOLATED", {
   const fixture = await readFile(new URL("bridge-fixture.html", import.meta.url));
   const completion = Promise.withResolvers();
   const documents = new Map();
+  const workerReady = Promise.withResolvers();
 
   const server = http.createServer(async (req, res) => {
     res.setHeader("Connection", "close");
+    if (req.method === "POST" && req.url === "/worker-ready") {
+      workerReady.resolve();
+      return res.writeHead(204).end();
+    }
+    if (req.method === "GET" && req.url === "/bootstrap") {
+      // Start a new document after registration, even if the startup tab got no content scripts.
+      await workerReady.promise;
+      return res.setHeader("Content-Type", "text/html").end('<!doctype html><script>location.replace("/?extension")</script>');
+    }
     if (req.url === "/?extension") {
       return res.setHeader("content-type", "text/html").end(fixture);
     }
@@ -83,6 +93,7 @@ test("Helium executa a fila silenciosa em mundos MAIN e ISOLATED", {
   manifest.host_permissions = matches;
   for (const script of manifest.content_scripts) {
     script.matches = matches;
+    script.exclude_matches = ["http://127.0.0.1/bootstrap"];
     for (const file of [...script.js, ...(script.css || [])]) {
       await copyFile(new URL(file, source), path.join(extension, file));
     }
@@ -121,6 +132,9 @@ test("Helium executa a fila silenciosa em mundos MAIN e ISOLATED", {
     });
   `);
   await writeFile(path.join(extension, manifest.background.service_worker), `
+    const signalReady = () => fetch(${JSON.stringify(origin + "/worker-ready")}, { method: "POST" });
+    chrome.runtime.onInstalled.addListener(signalReady);
+    chrome.runtime.onStartup.addListener(signalReady);
     chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (message.type === "fixture-document") {
         respond(sender.documentId);
@@ -131,7 +145,7 @@ test("Helium executa a fila silenciosa em mundos MAIN e ISOLATED", {
       return true;
     });
   `);
-  const result = await runInHelium(dir, origin + "/?extension", completion, [
+  const result = await runInHelium(dir, origin + "/bootstrap", completion, [
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
   ]);
   assert.equal(result.error, undefined);
