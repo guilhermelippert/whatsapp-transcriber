@@ -3,8 +3,9 @@ const endpoint = "http://127.0.0.1:43110";
 const DEFAULT_SETTINGS = {
   model: "openai/whisper-large-v3",
   language: "pt",
-  openRouterConsent: false,
+  openRouterPrivacyConsentV1: false,
 };
+const CLOUD_PRIVACY_VERSION = 1;
 const WHATSAPP_ORIGIN = "https://web.whatsapp.com/";
 const consentError = "Abra o popup do Transcritor, autorize o envio ao OpenRouter e tente novamente.";
 
@@ -69,6 +70,9 @@ async function getHealth() {
     || health.ok !== true || !["local", "openrouter"].includes(health.provider)) {
     throw new Error("Atualize o serviço local para a versão da extensão e reinicie com npm start.");
   }
+  if (health.provider === "openrouter" && health.cloudPrivacyVersion !== CLOUD_PRIVACY_VERSION) {
+    throw new Error("Atualize o serviço local para usar o OpenRouter com a política de privacidade desta extensão.");
+  }
   return health;
 }
 
@@ -90,8 +94,8 @@ async function handleMessage(message, sender) {
   try {
     // Recheck the service on each dispatch. Older installations ignore allowCloud.
     const health = await getHealth();
-    const { model, language, openRouterConsent } = await getSettings();
-    const allowCloud = health.provider === "openrouter" && openRouterConsent === true;
+    const { model, language, openRouterPrivacyConsentV1 } = await getSettings();
+    const allowCloud = health.provider === "openrouter" && openRouterPrivacyConsentV1 === true;
     if (operation === "health") {
       return { ok: true, provider: health.provider, model: health.model,
         cloudConsentRequired: health.provider === "openrouter" && !allowCloud };
@@ -103,6 +107,7 @@ async function handleMessage(message, sender) {
     const body = operation === "summarize"
       ? { text: message.text, allowCloud }
       : { data: message.data, format: message.format, model, language, allowCloud };
+    if (allowCloud) body.cloudPrivacyVersion = CLOUD_PRIVACY_VERSION;
     const payload = await post(operation, body);
     if (typeof payload?.text !== "string" || !payload.text.trim()) {
       throw new Error("O serviço retornou um texto vazio. Tente novamente.");
@@ -112,6 +117,11 @@ async function handleMessage(message, sender) {
     return { ok: false, error: error.message };
   }
 }
+
+// Retire the previous grant so a downgrade cannot reuse it after this update.
+api.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === "update") return api.storage.local.remove("openRouterConsent");
+});
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   handleMessage(message, sender).then(sendResponse);

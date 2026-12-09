@@ -79,10 +79,13 @@ async function requestOpenRouter(config, input, isSummary, signal, fetchImpl) {
       Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json",
       "HTTP-Referer": "https://web.whatsapp.com/", "X-Title": "Dia WhatsApp Transcriber",
     },
-    body: JSON.stringify(body), signal,
+    body: JSON.stringify({ ...body, provider: { zdr: true, data_collection: "deny" } }), signal,
   });
   if (!upstream.ok) {
     await upstream.body?.cancel();
+    if (upstream.status === 404) {
+      throw failure(404, "O OpenRouter não encontrou uma rota para este modelo com as restrições de privacidade exigidas.");
+    }
     const mapped = mapOpenRouterError(upstream.status);
     throw failure(mapped.status, mapped.message);
   }
@@ -155,8 +158,9 @@ export function createTranscriberServer(config, { fetchImpl = fetch } = {}) {
     const signal = AbortSignal.any([timeout, disconnect.signal]);
     try {
       const body = await readJson(req, summary ? SUMMARY_BODY_LIMIT : AUDIO_BODY_LIMIT);
-      if (config.provider === "openrouter" && body?.allowCloud !== true) {
-        return reject(403, "Autorize o envio para a nuvem na extensão.");
+      if (config.provider === "openrouter" &&
+          (body?.allowCloud !== true || body.cloudPrivacyVersion !== health.cloudPrivacyVersion)) {
+        return reject(403, "Abra a versão atual da extensão e autorize o envio ao OpenRouter.");
       }
       let input;
       try {

@@ -5,6 +5,8 @@ const statusText = statusCard.querySelector("p");
 const model = document.querySelector("#model");
 const save = document.querySelector("#save");
 const cloudSettings = document.querySelector("#cloud-settings");
+const privacyConfirmation = document.querySelector("#privacy-confirmation");
+const privacyChecklist = document.querySelector("#privacy-checklist");
 const consentButton = document.querySelector("#toggle-consent");
 const consentState = document.querySelector("#consent-state");
 const retry = document.querySelector("#retry");
@@ -17,7 +19,11 @@ let savingConsent = false;
 originField.value = api.runtime.getURL("").replace(/\/$/, "");
 
 function renderConsent() {
-  consentButton.disabled = savingConsent || consent === undefined || (!consent && !cloudMode);
+  privacyChecklist.hidden = !cloudMode || consent !== false;
+  privacyConfirmation.disabled = savingConsent || privacyChecklist.hidden;
+  if (privacyChecklist.hidden) privacyConfirmation.checked = false;
+  consentButton.disabled = savingConsent || consent === undefined
+    || (!consent && (!cloudMode || !privacyConfirmation.checked));
   consentButton.textContent = consent ? "Revogar autorização" : "Autorizar envio ao OpenRouter";
   consentState.textContent = consent === undefined ? "Autorização indisponível."
     : consent ? "Envio autorizado neste navegador." : "Envio bloqueado neste navegador.";
@@ -51,13 +57,14 @@ async function checkHealth() {
   }
 }
 
+privacyConfirmation.addEventListener("change", renderConsent);
 consentButton.addEventListener("click", async () => {
   if (consentButton.disabled) return;
   const next = !consent;
   savingConsent = true;
   renderConsent();
   try {
-    await api.storage.local.set({ openRouterConsent: next });
+    await api.storage.local.set({ openRouterPrivacyConsentV1: next });
     consent = next;
     feedback.textContent = next ? "Autorizado. Nos áudios já bloqueados, clique em Tentar novamente."
       : "Autorização revogada para novos envios.";
@@ -88,16 +95,16 @@ document.querySelector("#copy-origin").addEventListener("click", async () => {
   }
 });
 retry.addEventListener("click", checkHealth);
-api.storage.local.get({ model: model.value, openRouterConsent: false }).then(saved => {
+api.storage.local.get({ model: model.value, openRouterPrivacyConsentV1: false }).then(saved => {
   model.value = saved.model;
-  consent = saved.openRouterConsent === true;
+  consent = saved.openRouterPrivacyConsentV1 === true;
   renderConsent();
 }).catch(() => {
   feedback.textContent = "Falha ao ler as preferências. Reabra o popup.";
 });
 api.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.openRouterConsent) {
-    consent = changes.openRouterConsent.newValue === true;
+  if (area === "local" && changes.openRouterPrivacyConsentV1) {
+    consent = changes.openRouterPrivacyConsentV1.newValue === true;
     renderConsent();
   }
 });

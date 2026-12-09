@@ -30,3 +30,5 @@ button:disabled { opacity: .65; cursor: default; }
 label[for="origin"] { margin-top: 16px; }
 #origin { width: 100%; padding: 6px; font-size: 12px; }
 #origin-help, #copy-origin, #feedback:not(:empty) { margin-top: 6px; }
+#privacy-checklist p, #privacy-checklist label { margin: 8px 0; }
+#privacy-checklist label { font-size: 12px; line-height: 1.45; }

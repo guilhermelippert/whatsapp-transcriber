@@ -342,6 +342,7 @@
           panel.querySelector(".wpp-transcriber__announcement").textContent = "Resumo online indisponível.";
           return;
         }
+        if (cloudConsentRequired) throw new Error("Autorize o envio ao OpenRouter no popup e tente novamente.");
         const result = await api.runtime.sendMessage({ type: "summarize", text: transcriptText });
         if (!result?.ok) throw new Error(result?.error || "Não foi possível resumir.");
         summaryText = result.text;
@@ -408,7 +409,7 @@
   });
   document.documentElement.dataset.wppTranscriberLoaded = "true";
   api?.storage?.onChanged?.addListener((changes, area) => {
-    if (area === "local" && changes.openRouterConsent) void refreshProvider();
+    if (area === "local" && changes.openRouterPrivacyConsentV1) void refreshProvider();
   });
   window.addEventListener("focus", refreshProvider);
   document.addEventListener("visibilitychange", () => {

@@ -60,6 +60,7 @@ export function providerHealth(config) {
   return {
     service: "dia-whatsapp-transcriber",
     apiVersion: 2,
+    cloudPrivacyVersion: 1,
     ok: !error,
     provider: ["openrouter", "local"].includes(config.provider) ? config.provider : null,
     summaryAvailable: !error && config.provider === "openrouter",

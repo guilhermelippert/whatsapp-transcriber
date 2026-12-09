@@ -1,6 +1,6 @@
 {
   "name": "dia-whatsapp-transcriber",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Transcrição silenciosa de notas de voz no WhatsApp Web com Whisper local ou OpenRouter.",
   "type": "module",

@@ -18,6 +18,11 @@
         <p>No modo OpenRouter, autorizar permite o envio automático das notas de voz visíveis ao abrir conversas. Clicar em Resumir envia a transcrição. O processamento pode gerar cobrança.</p>
         <a href="https://github.com/guilhermelippert/whatsapp-transcriber/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Política de privacidade</a>
         <p id="consent-state" role="status">Verificando autorização…</p>
+        <div id="privacy-checklist" hidden>
+          <p>O serviço só envia a endpoints permitidos com retenção zero. Se nenhum destino for elegível, a transcrição ou o resumo poderá falhar.</p>
+          <p>Na conta OpenRouter usada pelo serviço, selecione o workspace da chave de API. Em <a href="https://openrouter.ai/workspaces/default/settings" target="_blank" rel="noreferrer">Privacidade</a>, desative o uso de entradas e saídas para melhoria do produto. Em <a href="https://openrouter.ai/workspaces/default/observability" target="_blank" rel="noreferrer">Observabilidade</a>, desative o registro de entradas e saídas e os broadcasts que enviam conteúdo.</p>
+          <label><input id="privacy-confirmation" type="checkbox" autocomplete="off"> Confirmo que o registro de entradas e saídas, o uso para melhoria e os broadcasts de conteúdo estão desativados na minha conta OpenRouter.</label>
+        </div>
         <button id="toggle-consent" type="button" disabled>Autorizar envio ao OpenRouter</button>
       </section>
       <div id="cloud-settings" hidden>

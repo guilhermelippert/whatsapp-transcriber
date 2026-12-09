@@ -11,6 +11,7 @@ import { providerConfig, serverPort } from "../src/provider-config.mjs";
 const origin = "chrome-extension://" + "a".repeat(32);
 const headers = { Origin: origin, "Content-Type": "application/json" };
 const audio = { format: "ogg", data: "YQ==" };
+const cloudConsent = { allowCloud: true, cloudPrivacyVersion: 1 };
 
 async function service(t, env = {}, fetchImpl = () => assert.fail("Unexpected upstream request")) {
   const dir = await mkdtemp(path.join(tmpdir(), "wpp-test-config-"));
@@ -62,7 +63,7 @@ test("rotas checam origem, host, método, preflight, formato e limites", async t
   const health = await fetch(endpoint + "/health");
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true, provider: "local", apiVersion: 2, service: "dia-whatsapp-transcriber",
-    summaryAvailable: false, model: "demo.bin" });
+    cloudPrivacyVersion: 1, summaryAvailable: false, model: "demo.bin" });
   for (const untrusted of ["null", "https://web.whatsapp.com", origin.replace(/a$/, "b"), undefined]) {
     const h = { "Content-Type": "application/json", ...(untrusted && { Origin: untrusted }) };
     const r = await post("/transcribe", audio, h);
@@ -121,22 +122,52 @@ test("OpenRouter preserva a transcrição e o resumo com o provedor fixado pelo 
   };
   const { post, endpoint } = await service(t, { TRANSCRIPTION_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test", SUMMARY_MODEL: "summary" }, fetchImpl);
   assert.equal((await (await fetch(endpoint + "/health")).json()).summaryAvailable, true);
-  assert.deepEqual(await (await post("/transcribe", { ...audio, provider: "local", model: "model", allowCloud: true })).json(),
+  assert.deepEqual(await (await post("/transcribe", { ...audio, provider: "local", model: "model", ...cloudConsent })).json(),
     { text: "transcrição", usage: { seconds: 2 } });
-  assert.deepEqual(await (await post("/summarize", { text: "teste", allowCloud: true })).json(), { text: "resumo", usage: null });
+  assert.deepEqual(await (await post("/summarize", { text: "teste", ...cloudConsent })).json(), { text: "resumo", usage: null });
   assert.equal(calls[0][0], "https://openrouter.ai/api/v1/audio/transcriptions");
-  assert.deepEqual(calls[0][1], { model: "model", input_audio: audio, language: "pt", temperature: 0 });
+  const provider = { zdr: true, data_collection: "deny" };
+  assert.deepEqual(calls[0][1], { model: "model", input_audio: audio, language: "pt", temperature: 0, provider });
+  assert.equal(calls[1][0], "https://openrouter.ai/api/v1/chat/completions");
   assert.equal(calls[1][1].model, "summary");
+  assert.deepEqual(calls[1][1].provider, provider);
 });
 
 const cloud = { TRANSCRIPTION_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test" };
+
+test("cada rota rejeita a falta de provedor elegível sem repetir a chamada", async t => {
+  const policies = [];
+  const { post } = await service(t, cloud, (url, options) => {
+    policies.push(JSON.parse(options.body).provider);
+    return Response.json({ error: { message: "No endpoints found matching your data policy" } }, { status: 404 });
+  });
+  for (const [route, input] of [["/transcribe", audio], ["/summarize", { text: "teste" }]]) {
+    const before = policies.length;
+    const response = await post(route, { ...input, ...cloudConsent, provider: { zdr: false, data_collection: "allow" } });
+    assert.equal(response.status, 404);
+    assert.match((await response.json()).error, /restrições de privacidade/);
+    assert.deepEqual(policies.slice(before), [{ zdr: true, data_collection: "deny" }]);
+  }
+});
 
 test("cada rota de nuvem exige consentimento booleano antes de chamar o provedor", async t => {
   let calls = 0;
   const { post } = await service(t, cloud, () => { calls++; return Response.json({}); });
   for (const [route, input] of [["/transcribe", audio], ["/summarize", { text: "teste" }]]) {
     for (const allowCloud of [undefined, false, null, "true", 1, {}]) {
-      const response = await post(route, { ...input, provider: "local", allowCloud });
+      const response = await post(route, { ...input, ...cloudConsent, provider: "local", allowCloud });
+      assert.equal(response.status, 403);
+    }
+  }
+  assert.equal(calls, 0);
+});
+
+test("rejeita consentimento de nuvem sem a versão atual antes de consultar o provedor", async t => {
+  let calls = 0;
+  const { post } = await service(t, cloud, () => { calls++; return Response.json({}); });
+  for (const [route, input] of [["/transcribe", audio], ["/summarize", { text: "teste" }]]) {
+    for (const cloudPrivacyVersion of [undefined, null, 0, 2, "1", true, {}]) {
+      const response = await post(route, { ...input, allowCloud: true, cloudPrivacyVersion }, workerHeaders);
       assert.equal(response.status, 403);
     }
   }
@@ -160,7 +191,7 @@ test("limita a resposta declarada e decodificada do provedor e descarta erros pr
   ];
   const { post } = await service(t, cloud, () => replies.shift()());
   for (const status of [502, 502, 401, 502, 502, 200]) {
-    const response = await post("/transcribe", { ...audio, allowCloud: true });
+    const response = await post("/transcribe", { ...audio, ...cloudConsent });
     assert.equal(response.status, status);
     assert.doesNotMatch(await response.text(), /private-marker/);
   }
@@ -184,14 +215,14 @@ test("três operações de nuvem compartilham vagas e a desconexão libera capac
     return Response.json({ text: "ok" });
   });
   const disconnect = new AbortController();
-  const body = { ...audio, allowCloud: true };
+  const body = { ...audio, ...cloudConsent };
   const first = fetch(endpoint + "/transcribe", {
     method: "POST", headers: workerHeaders, body: JSON.stringify(body), signal: disconnect.signal,
   }).then(response => response.json()).catch(error => error.name);
   const others = Promise.all([post("/transcribe", body), post("/transcribe", body)]);
   try {
     await entered.promise;
-    assert.equal((await post("/summarize", { text: "teste", allowCloud: true })).status, 429);
+    assert.equal((await post("/summarize", { text: "teste", ...cloudConsent })).status, 429);
     assert.equal(calls, 3);
     disconnect.abort();
     assert.equal(await first, "AbortError");
@@ -270,7 +301,7 @@ test("MV3 recebe cabeçalhos e espaço antes do provedor e um único documento J
     await release.promise;
     return Response.json({ text: "confirmado" });
   });
-  const response = await post("/transcribe", { ...audio, allowCloud: true }, workerHeaders);
+  const response = await post("/transcribe", { ...audio, ...cloudConsent }, workerHeaders);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-type"), workerType + "; charset=utf-8");
   const reader = response.body.getReader();
@@ -296,13 +327,13 @@ test("MV3 mantém rejeições HTTP antes do trabalho e informa falhas tardias no
     Origin: origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Accept, Content-Type",
   } });
   assert.equal(preflight.status, 204);
-  for (const [body, status] of [[{ text: "teste" }, 403], [{ text: "", allowCloud: true }, 400]]) {
+  for (const [body, status] of [[{ text: "teste" }, 403], [{ text: "", ...cloudConsent }, 400]]) {
     const response = await post("/summarize", body, workerHeaders);
     assert.equal(response.status, status);
     assert.match(response.headers.get("content-type"), /^application\/json/);
   }
   assert.equal(calls, 0);
-  const body = { text: "teste", allowCloud: true };
+  const body = { text: "teste", ...cloudConsent };
   const worker = await post("/summarize", body, workerHeaders);
   const legacy = await post("/summarize", body);
   assert.equal(worker.status, 200);
@@ -319,7 +350,7 @@ test("MV3 conclui com erro de timeout após o início da resposta", { timeout: 4
   const { post } = await service(t, cloud, (url, { signal }) => new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   }));
-  const response = await post("/summarize", { text: "teste", allowCloud: true }, workerHeaders);
+  const response = await post("/summarize", { text: "teste", ...cloudConsent }, workerHeaders);
   deadline.abort();
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -354,6 +385,8 @@ test("POST /pair confirma origem e configuração sem corpo nem chamada ao prove
     const response = await pair("POST", h);
     assert.equal(response.status, expected);
     assert.equal(response.headers.get("access-control-allow-origin"), origin);
-    assert.deepEqual(await response.json(), await health.json());
+    const healthBody = await health.json();
+    assert.equal(healthBody.cloudPrivacyVersion, 1);
+    assert.deepEqual(await response.json(), healthBody);
   }
 });

@@ -28,7 +28,7 @@ test("popup real autoriza, persiste após reabrir e revoga com o serviço indisp
     if (req.url === "/pair" && req.method === "POST") {
       res.writeHead(offline ? 503 : 200);
       return res.end(JSON.stringify(offline ? { error: "Serviço desativado para o teste" }
-        : { service: "dia-whatsapp-transcriber", apiVersion: 2, ok: true, provider: "openrouter" }));
+        : { service: "dia-whatsapp-transcriber", apiVersion: 2, cloudPrivacyVersion: 1, ok: true, provider: "openrouter" }));
     }
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -36,13 +36,13 @@ test("popup real autoriza, persiste após reabrir e revoga com o serviço indisp
       completion.resolve(JSON.parse(body));
       return res.end();
     }
-    if (req.url === "/transcribe") {
-      posts.push({ accept: req.headers.accept, ...JSON.parse(body) });
+    if (["/transcribe", "/summarize"].includes(req.url)) {
+      posts.push({ path: req.url, accept: req.headers.accept, ...JSON.parse(body) });
       res.writeHead(200, { "Content-Type": "application/json" });
       res.flushHeaders();
       res.write(" ");
       const finish = () => res.end(JSON.stringify({ text: "Teste concluído" }));
-      if (longResponse) setTimeout(finish, 36_000);
+      if (longResponse && req.url === "/transcribe") setTimeout(finish, 36_000);
       else finish();
       return;
     }
@@ -91,16 +91,29 @@ test("popup real autoriza, persiste após reabrir e revoga com o serviço indisp
       const check = (ok, message) => { if (!ok) throw Error(message); };
       let error;
       try {
-        await wait(() => !button.disabled);
+        await wait(() => document.querySelector(".status").dataset.state === "ok");
         check(document.querySelector("#origin").value === location.origin, "Origem incorreta");
         const msg = { type: "transcribe", data: "YQ==", format: "wav", allowCloud: true };
+        const summary = { type: "summarize", text: "Teste", allowCloud: true };
         if (!location.search) {
+          await chrome.storage.local.set({ openRouterConsent: true });
+          const confirmation = document.querySelector("#privacy-confirmation");
+          await wait(() => !confirmation.disabled);
+          check(!confirmation.checked && button.disabled, "Autorização antiga liberou o botão");
           const tab = await chrome.tabs.create({ url: origin + "/fixture", active: false });
           await wait(() => chrome.tabs.sendMessage(tab.id, { type: "ping" }).catch(() => false));
-          check(!(await chrome.tabs.sendMessage(tab.id, msg)).ok, "Envio antes de autorizar");
+          button.click();
+          for (const request of [msg, summary]) {
+            check(!(await chrome.tabs.sendMessage(tab.id, request)).ok, "Envio antes da confirmação");
+          }
+          confirmation.click();
+          check(!button.disabled, "Confirmação não liberou o botão");
+          check(!(await chrome.tabs.sendMessage(tab.id, msg)).ok, "Marcar a caixa concedeu autorização");
           button.click();
           await wait(() => button.textContent.includes("Revogar"));
-          check((await chrome.tabs.sendMessage(tab.id, msg)).text === "Teste concluído", "Envio autorizado falhou");
+          for (const request of [msg, summary]) {
+            check((await chrome.tabs.sendMessage(tab.id, request)).text === "Teste concluído", "Envio autorizado falhou");
+          }
           location.search = "?tab=" + tab.id;
           return;
         }
@@ -115,7 +128,12 @@ test("popup real autoriza, persiste após reabrir e revoga com o serviço indisp
         await wait(() => document.querySelector("#consent-state").textContent.includes("bloqueado"));
         await fetch(origin + "/online");
         const tabId = Number(new URLSearchParams(location.search).get("tab"));
-        check(!(await chrome.tabs.sendMessage(tabId, msg)).ok, "Envio após revogar");
+        for (const request of [msg, summary]) {
+          check(!(await chrome.tabs.sendMessage(tabId, request)).ok, "Envio após revogar");
+        }
+        retry.click();
+        await wait(() => document.querySelector(".status").dataset.state === "ok");
+        check(button.disabled && !document.querySelector("#privacy-confirmation").checked, "Nova autorização sem reconfirmar");
       } catch (e) { error = e.message; }
       await fetch(origin + "/result", { method: "POST", body: JSON.stringify({ error }) });
     })();
@@ -132,9 +150,12 @@ test("popup real autoriza, persiste após reabrir e revoga com o serviço indisp
   try {
     const result = await Promise.race([completion.promise, exited.then(() => { throw Error("Helium encerrou"); })]);
     assert.equal(result.error, undefined);
-    assert.equal(posts.length, 1);
-    assert.equal(posts[0].allowCloud, true);
-    assert.equal(posts[0].accept, "application/vnd.whatsapp-transcriber+json");
+    assert.deepEqual(posts.map(post => post.path), ["/transcribe", "/summarize"]);
+    for (const post of posts) {
+      assert.equal(post.allowCloud, true);
+      assert.equal(post.cloudPrivacyVersion, 1);
+      assert.equal(post.accept, "application/vnd.whatsapp-transcriber+json");
+    }
   } finally {
     clearTimeout(timer);
   }
